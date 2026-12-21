@@ -1,0 +1,11 @@
+Release/
+Tests/*.exe
+Tests/*.png
+Tests/*.bak
+Tests/*/
+*.xml.new
+*.user
+*.pdb
+TestData/
+.vs/
+AWARE-HANDOFF.txt
