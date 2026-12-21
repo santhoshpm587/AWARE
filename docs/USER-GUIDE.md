@@ -62,7 +62,7 @@ The calendar opens expanded by default and remembers manual collapse. It stays b
 
 ## Data and recovery
 
-Local XML files in %LOCALAPPDATA%\Aware are readable by the Windows user and are not encrypted. To back up, exit Aware and copy that folder. Session events are saved by atomic replacement. A completed session moves to sessions. Active sessions checkpoint about every five awake seconds and on ordinary exit. Standalone timers use Windows awake time and exclude sleep and hibernation. Awake idle time counts according to the manually selected state. The deadline follows local wall time independently.
+Local XML files in %LOCALAPPDATA%\Aware are readable by the Windows user and are not encrypted. To back up, exit Aware and copy that folder. Session events are saved by atomic replacement. A completed session moves to sessions. Active sessions checkpoint about every five awake seconds and on ordinary exit. During an active session, sleep, hibernation, screen lock and switching Windows users mark work time as untracked. AWARE closes any current distraction and resumes tracking when your Windows session is active and unlocked. Scheduled breaks keep their original times. The timers continue advancing. Ordinary idle time while unlocked follows your manual selection. The deadline follows local wall time independently.
 
 For standalone sessions after a restart or interruption, choose whether to resume or finish at the last saved checkpoint. No shutdown interval is added. Unsaved time since the last checkpoint can be lost. A resumed interruption remains an interruption. Closing the recovery prompt exits without changing the checkpoint.
 

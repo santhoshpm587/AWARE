@@ -132,6 +132,40 @@ class CoreTests
         Check(t.Active.MealUsed==0,"final break cannot become meal");
         seconds+=610;t.Tick();s=t.Finish();
         Check(s.Elapsed.TotalHours==8&&s.End.ToUniversalTime()==s.MasterEndUtc,"late live tick capped");
+        t.StartMaster(new Rhythm());
+        seconds += 45*60;
+        t.SetUnavailable(Tracker.Locked,true);
+        t.SetUnavailable(Tracker.Disconnected,true);
+        seconds += 15*60;
+        t.SetUnavailable(Tracker.Locked,false);
+        seconds += 5*60;
+        t.SetUnavailable(Tracker.Disconnected,false);
+        seconds += 60;
+        t.Tick();
+        Check(t.Active.Focus.TotalMinutes==46 && t.Active.UntrackedTicks==10*TimeSpan.TicksPerMinute &&
+              t.Active.Planned==10*TimeSpan.TicksPerMinute && !t.Active.Offline,
+              "overlapping lock and profile switch preserve breaks");
+        seconds += 8*3600;
+        t.Finish();
+        long slept=0;
+        t = new Tracker(folder,()=>seconds*TimeSpan.TicksPerSecond,
+            ()=>epoch.AddSeconds(seconds+slept),false,()=>slept*TimeSpan.TicksPerSecond);
+        t.Start(TimeSpan.Zero);
+        seconds+=20;
+        t.Toggle();
+        seconds+=5;
+        t.SetUnavailable(Tracker.Suspended,true);
+        slept+=300;
+        t.SetUnavailable(Tracker.Suspended,false);
+        seconds+=10;
+        s=t.Finish();
+        r=new Report(SpanRow.Read(s));
+        Check(s.Focus.TotalSeconds==30 && s.Away.TotalSeconds==5 && r.All[4]==300*TimeSpan.TicksPerSecond &&
+              r.Total==s.ElapsedTicks,"standalone sleep ends distraction and reconciles history");
+        t.Start(TimeSpan.FromMinutes(1));
+        slept+=90;
+        s=t.Finish();
+        Check(s.UntrackedTicks==90*TimeSpan.TicksPerSecond && s.Notified,"sleep fallback without power message");
         t = new Tracker(folder);
         Stopwatch watch = Stopwatch.StartNew();
         t.Start(TimeSpan.Zero);

@@ -106,6 +106,27 @@ public sealed class Shell : IDisposable {
     readonly string exe = System.Reflection.Assembly.GetEntryAssembly().Location;
     readonly HwndSource source;
     readonly Action[] actions;
+    readonly Tracker tracker;
+    readonly bool sessionNotifications;
+
+    [DllImport("wtsapi32.dll")]
+    static extern bool WTSRegisterSessionNotification(IntPtr window, int flags);
+    [DllImport("wtsapi32.dll")]
+    static extern bool WTSUnRegisterSessionNotification(IntPtr window);
+
+    internal static void SessionChange(Tracker timer, int reason) {
+        switch (reason) {
+            case 1: case 3: // Console or remote connect
+                timer.SetUnavailable(Tracker.Disconnected, false);
+                break;
+            case 2: case 4:
+                timer.SetUnavailable(Tracker.Disconnected, true);
+                break;
+            case 7: case 8:
+                timer.SetUnavailable(Tracker.Locked, reason == 7);
+                break;
+        }
+    }
     readonly Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
     readonly Drawing.Icon icon;
     ShortcutPreferences prefs;
@@ -167,6 +188,12 @@ public sealed class Shell : IDisposable {
     }
     IntPtr Message(IntPtr h,int msg,IntPtr wp,IntPtr lp,ref bool handled) {
         if(disposed) return IntPtr.Zero;
+        if (msg == 0x02B1) SessionChange(tracker, wp.ToInt32()); // WM_WTSSESSION_CHANGE
+        if (msg == 0x218) { // WM_POWERBROADCAST
+            int reason = wp.ToInt32();
+            if (reason == 4 || reason == 7 || reason == 18)
+                tracker.SetUnavailable(Tracker.Suspended, reason == 4);
+        }
         if(msg==0x312) {
             int index=(int)wp-Shortcuts.FirstId;
             if(index>=0 && index<Shortcuts.Titles.Length) {
@@ -199,8 +226,9 @@ public sealed class Shell : IDisposable {
         }
     }
 
-    public Shell(Window focus,Window deadline,Action[] actions) {
+    public Shell(Window focus,Window deadline,Action[] actions, Tracker tracker) {
         this.actions=actions;
+        this.tracker=tracker;
         prefs=Disk.Load<ShortcutPreferences>(file)??new ShortcutPreferences();
         if(prefs.Keys==null||prefs.Keys.Length!=7){
             var keys=new ShortcutPreferences().Keys;
@@ -211,6 +239,8 @@ public sealed class Shell : IDisposable {
             WindowStyle=0,ExtendedWindowStyle=0x80, Width=1,Height=1
         });
         source.AddHook(Message);
+        sessionNotifications = WTSRegisterSessionNotification(source.Handle, 0);
+        if (!sessionNotifications) warning = "Windows user switch detection unavailable.";
         icon=MakeIcon();
         menu.ShowImageMargin=false;
         menu.Renderer=new MenuRenderer();
@@ -318,6 +348,7 @@ public sealed class Shell : IDisposable {
         Tray(2,null);
         menu.Dispose();
         icon.Dispose();
+        if (sessionNotifications) WTSUnRegisterSessionNotification(source.Handle);
         source.RemoveHook(Message);
         source.Dispose();
     }

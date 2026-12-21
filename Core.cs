@@ -36,7 +36,7 @@ public class Entry
                 case Activity.FocusResumed: return "Focus resumed";
                 case Activity.Target: return "Target reached";
                 case Activity.End: return "Session ended";
-                case Activity.Recovery: return "Session resumed from checkpoint";
+                case Activity.Recovery: return "Tracking resumed";
                 case Activity.Meal: return "Meal selected";
                 case Activity.Offline: return "Offline · work time untracked";
                 case Activity.Rest: return "Planned break";
@@ -72,6 +72,7 @@ public class Session
     public Rhythm Plan;
     public DateTime MasterStartUtc, MasterEndUtc;
     public long UntrackedTicks;
+    public bool Offline;
     public int MealUsed;
     [XmlIgnore] public bool FixedRun {get{return MasterEndUtc!=default(DateTime);}}
     public int Stage;
@@ -178,6 +179,39 @@ public class Tracker
     private readonly Func<DateTime> local;
     private readonly string activePath, archive, mirror;
     private long baseline, savedTicks;
+    private long lastSleep;
+    private int unavailable;
+    private readonly Func<long> sleepTicks;
+
+    [DllImport("kernel32.dll")]
+    private static extern long GetTickCount64();
+
+    private static long SleepTime()
+    {
+        return GetTickCount64() * TimeSpan.TicksPerMillisecond - AwakeTicks();
+    }
+
+    // Each condition clears independently, e.g. resume while still disconnected.
+    public const int Suspended = 1, Disconnected = 2, Locked = 4;
+
+    public void SetUnavailable(int reason, bool active)
+    {
+        int next = active ? unavailable | reason : unavailable & ~reason;
+        if (next == unavailable) return;
+        Checkpoint();
+        unavailable = next;
+        if (!Running || Active.Complete) return;
+        if (ChangeTracking(Active, unavailable != 0)) Commit(Active);
+    }
+
+    private static bool ChangeTracking(Session session, bool offline)
+    {
+        if (session.Offline == offline) return false;
+        if (offline && session.Distracted) session.Add(Activity.Return);
+        session.Offline = offline;
+        session.Add(offline ? Activity.Offline : Activity.Recovery);
+        return true;
+    }
     public Session Active { get; private set; }
     public bool Recovered { get; private set; }
     public event Action Reached;
@@ -186,11 +220,13 @@ public class Tracker
     readonly bool master;
     public int Threshold=2;
 
-    public Tracker(string folder) : this(folder, AwakeTicks, () => DateTime.Now) {}
+    public Tracker(string folder) : this(folder, AwakeTicks, () => DateTime.Now, false, SleepTime) {}
 
-    internal Tracker(string folder, Func<long> clock, Func<DateTime> local,bool isMaster=false)
+    internal Tracker(string folder, Func<long> clock, Func<DateTime> local,bool isMaster=false, Func<long> sleep=null)
     {
         master=isMaster;
+        sleepTicks = sleep ?? (() => 0);
+        lastSleep = sleepTicks();
         if(!master)Master=new Tracker(Path.Combine(folder,"master"),clock,local,true);
         this.clock = clock;
         this.local = local;
@@ -239,7 +275,7 @@ public class Tracker
         if(s.FixedRun)Disk.Save(mirror,s);
         savedTicks = s.ElapsedTicks;
         Active = s;
-        if (notify && Reached != null) Reached();
+        if (notify && !s.Offline && Reached != null) Reached();
     }
 
     public void Start(TimeSpan target,Rhythm plan=null,bool fixedRun=false)
@@ -248,6 +284,7 @@ public class Tracker
         if (target < TimeSpan.Zero) throw new ArgumentOutOfRangeException("target");
         if(plan!=null && !plan.Valid())throw new ArgumentException("Invalid rhythm");
         baseline = clock();
+        lastSleep = sleepTicks();
         DateTime now = local();
         Session s = new Session {
             Id = Guid.NewGuid().ToString("N"), Start = now, LastSample = now,
@@ -261,6 +298,7 @@ public class Tracker
             s.Name="Master "+now.ToString("yyyy-MM-dd HH:mm");
         }
         s.Add(Activity.Start);
+        if (unavailable != 0) ChangeTracking(s, true);
         Commit(s);
     }
 
@@ -286,8 +324,11 @@ public class Tracker
         if (!Recovered) return;
         Session s = Active.Copy();
         baseline = clock() - s.ElapsedTicks;
+        lastSleep = sleepTicks();
+        s.Offline = false;
         s.LastSample = local();
         s.Add(Activity.Recovery);
+        if (unavailable != 0) ChangeTracking(s, true);
         Commit(s);
         Recovered = false;
     }
@@ -306,19 +347,23 @@ public class Tracker
         long now=clock()-baseline;
         DateTime wall=local();
         long before=s.ElapsedTicks,plannedBefore=s.Planned;
-        bool offline=false;
+        long sleep = sleepTicks();
+        long slept = sleep - lastSleep;
+        lastSleep = sleep;
+        bool resumed = slept > TimeSpan.TicksPerMillisecond * 100;
+        bool offline = restarting || resumed || unavailable != 0 || s.Offline;
+        if (resumed && !s.FixedRun) {
+            baseline -= slept;
+            now += slept;
+        }
         if(s.FixedRun){
             long absolute=(wall.ToUniversalTime()-s.MasterStartUtc).Ticks;
-            offline=restarting || absolute-now>TimeSpan.TicksPerSecond*2;
+            offline |= absolute-now>TimeSpan.TicksPerSecond*2;
             now=Math.Max(before,absolute);
             baseline=clock()-now;
             wall=s.MasterStartUtc.AddTicks(now).ToLocalTime();
-            if(offline && now>before){
-                if(s.Distracted)s.Add(Activity.Return);
-                s.Add(Activity.Offline);
-            }
         }
-        bool changed=false;
+        bool changed = offline && now > before && ChangeTracking(s, true);
         string note=null;
         if(!s.FixedRun && Math.Abs((wall-s.LastSample).Ticks-(now-s.ElapsedTicks))>TimeSpan.TicksPerSecond*2){
             s.LastSample=s.FixedRun?s.MasterStartUtc.AddTicks(s.ElapsedTicks).ToLocalTime():wall.AddTicks(s.ElapsedTicks-now);
@@ -342,8 +387,7 @@ public class Tracker
         s.LastSample=s.FixedRun?s.MasterStartUtc.AddTicks(end).ToLocalTime():wall.AddTicks(end-now);
         if(offline && end>before){
             s.UntrackedTicks+=end-before-(s.Planned-plannedBefore);
-            s.Add(Activity.Recovery);
-            changed=true;
+            changed |= ChangeTracking(s, unavailable != 0 || s.Complete);
             note=null;
         }
         if(s.FixedRun && !offline && !s.Complete && end/(10*TimeSpan.TicksPerMinute)>before/(10*TimeSpan.TicksPerMinute)){
@@ -371,7 +415,7 @@ public class Tracker
     {
         if (!Running || Active.Distracted) return;
         Tick();
-        if(Active.Resting)return;
+        if(Active.Resting || Active.Offline)return;
         Session s = Active.Copy();
         s.Add(Activity.Wander);
         Commit(s);
@@ -381,7 +425,7 @@ public class Tracker
     {
         if (!Running) return;
         Tick();
-        if(Active.Resting)return;
+        if(Active.Resting || Active.Offline)return;
         Session s = Active.Copy();
         if (s.Distracted)
         {
@@ -396,7 +440,7 @@ public class Tracker
     {
         if (!Running) return;
         Tick();
-        if(Active.Resting)return;
+        if(Active.Resting || Active.Offline)return;
         Session s = Active.Copy();
         if (s.UndoLast()) Commit(s);
     }

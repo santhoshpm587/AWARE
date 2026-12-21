@@ -28,7 +28,7 @@ AWARE enables startup at sign-in on first launch. Use **Settings** to change thi
 | Pomodoro | Alternate focus and rest automatically. Customize rounds and durations in **Plan**. |
 | Master | Start a fixed schedule that ends automatically. The default is eight hours. **You cannot end it early.** |
 
-During a master run, **Ctrl + Alt + B** turns one eligible break into a meal. With the default plan, the break becomes 20 minutes and the following focus block becomes 40 minutes. The finish time stays fixed across interruptions and restarts.
+During a master run, **Ctrl + Alt + B** turns one eligible break into a meal. With the default plan, the break becomes 20 minutes and the following focus block becomes 40 minutes. The finish time stays fixed across interruptions and restarts. Sleep, screen lock and switching Windows users count as untracked time during work blocks.
 
 ## Review your progress
 

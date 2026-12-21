@@ -47,7 +47,7 @@ public class Journal {
  const long unit=TimeSpan.TicksPerSecond;
  long focus=sessions.Sum(x=>x.Focus.Ticks), away=sessions.Sum(x=>x.Away.Ticks);
  long rest=sessions.Sum(x=>x.Planned);
- if(rest>0||sessions.Any(s=>s.FixedRun))return "Focus   "+Time(focus)+"      Away   "+Time(away)+"      Break   "+Time(rest)+"      Elapsed   "+Time(sessions.Sum(x=>x.ElapsedTicks));
+ if(rest>0||sessions.Any(s=>s.FixedRun || s.UntrackedTicks>0))return "Focus   "+Time(focus)+"      Away   "+Time(away)+"      Break   "+Time(rest)+"      Elapsed   "+Time(sessions.Sum(x=>x.ElapsedTicks));
  long total=(focus+away)/unit, work=focus/unit;
  if(work+away/unit<total && focus%unit>=away%unit)work++;
  return "Focus  "+UI.Time(TimeSpan.FromSeconds(work))+"      Away  "+UI.Time(TimeSpan.FromSeconds(total-work))+"      Elapsed  "+UI.Time(TimeSpan.FromSeconds(total));
@@ -91,7 +91,7 @@ public class Journal {
  Heading("Week of "+week.Key.ToString("d MMM yyyy"));
  var report=new Report(week.SelectMany(d=>days[d].Rows));
  Breakdown(report);
- Info("Daily hours   /   Focus, away and planned breaks across all sessions, plus master-only time");
+ Info("Daily hours   /   Focus, away and planned breaks across all sessions, plus untracked time");
  long max=week.Max(d=>days[d].Total+days[d].Inside[3]);
  for(int j=0;j<7;j++){
  var date=week.Key.AddDays(j);Report day;
@@ -100,7 +100,7 @@ public class Journal {
  if(days.TryGetValue(date,out day)){
  long pos=0;
  for(int k=0;k<4;k++){
- long n=k==3?day.Inside[3]:day.All[k];
+ long n=k==3?day.Inside[3]+day.All[4]:day.All[k];
  Block(c,pos,n,max,k,names[k]+"   "+Time(n));pos+=n;
  }
  total="    "+Time(pos)+(day.Master>0?"    "+day.Rate.ToString("0")+"% focus":"");
@@ -111,7 +111,7 @@ public class Journal {
  if(previous.Master>0&&report.Master>0)Info((report.Rate-previous.Rate).ToString("+0.0;-0.0;0")+" focus points vs previous week");
  }
  }
- static readonly string[] names={"Focus","Away","Break","Master only"};
+ static readonly string[] names={"Focus","Away","Break","Untracked"};
  static readonly Brush[] colors={UI.Brush("#96B6FF"),UI.Brush("#F1977A"),UI.Brush("#7BD5C9"),UI.Brush("#60606E")};
  static string Time(long n){return UI.Time(TimeSpan.FromTicks(n));}
  void Heading(string title){
@@ -131,6 +131,7 @@ public class Journal {
  cards.Children.Add(new Border{Width=164,Padding=new Thickness(12,9,8,9),Background=UI.Brush("#232329"),CornerRadius=new CornerRadius(6),Margin=new Thickness(0,4,8,9),Child=panel});
  }
  list.Children.Add(cards);
+ if(r.All[4]>0)Info("Standalone untracked   "+Time(r.All[4]));
  if(r.Master==0){Info("Master was off");return;}
  list.Children.Add(UI.Label(""+r.Rate.ToString("0.0")+"% of master focused     /     "+Time(r.Inside[1]+r.Inside[3])+" away or untracked",15));
  var c=Track(680,10);long pos=0;
@@ -143,7 +144,7 @@ public class Journal {
  }
  static void Block(Canvas c,long offset,long length,long total,int kind,string tip){
  if(length<=0||total<=0)return;
- var b=new Border{Width=Math.Max(1,c.Width*length/total),Height=c.Height,Background=colors[kind],ToolTip=tip};
+ var b=new Border{Width=Math.Max(1,c.Width*length/total),Height=c.Height,Background=colors[Math.Min(kind,3)],ToolTip=tip};
  Canvas.SetLeft(b,c.Width*offset/total);c.Children.Add(b);
  }
  static void Dot(Canvas c,long n,long total,Entry e){
@@ -153,7 +154,7 @@ public class Journal {
  void DayBar(Report r,List<Entry> events){
  var c=Track(680,18);long day=TimeSpan.TicksPerDay;
  foreach(var x in r.Rows.OrderByDescending(x=>x.Kind))
- Block(c,x.From.TimeOfDay.Ticks,x.Length,day,x.Kind,names[x.Kind]+"   "+x.From.ToString("HH:mm:ss")+" – "+x.To.ToString("HH:mm:ss"));
+ Block(c,x.From.TimeOfDay.Ticks,x.Length,day,x.Kind,names[Math.Min(x.Kind,3)]+"   "+x.From.ToString("HH:mm:ss")+" – "+x.To.ToString("HH:mm:ss"));
  foreach(var e in events.Where(e=>e.Kind==Activity.Wander))Dot(c,e.At.TimeOfDay.Ticks,day,e);
  list.Children.Add(c);
  var axis=new Grid{Width=680,HorizontalAlignment=HorizontalAlignment.Left};
@@ -162,13 +163,14 @@ public class Journal {
  }
  void Timeline(Session s){
  var c=Track(680,18);
- if(s.FixedRun)Block(c,0,s.ElapsedTicks,s.ElapsedTicks,3,"Master only");
- foreach(var x in SpanRow.Read(s))Block(c,x.Offset,x.Length,s.ElapsedTicks,x.Kind,names[x.Kind]+"   "+x.From.ToString("HH:mm:ss")+" – "+x.To.ToString("HH:mm:ss")+"   ·   "+Time(x.Length));
+ if(s.FixedRun)Block(c,0,s.ElapsedTicks,s.ElapsedTicks,3,"Untracked");
+ foreach(var x in SpanRow.Read(s))Block(c,x.Offset,x.Length,s.ElapsedTicks,x.Kind,names[Math.Min(x.Kind,3)]+"   "+x.From.ToString("HH:mm:ss")+" – "+x.To.ToString("HH:mm:ss")+"   ·   "+Time(x.Length));
  foreach(var e in s.Events.Where(e=>e.Kind==Activity.Wander))Dot(c,e.OffsetTicks,s.ElapsedTicks,e);
  list.Children.Add(c);
  }
  void AddStats(IEnumerable<Session> group){
  var run=group.First();
+ if(!run.FixedRun && run.UntrackedTicks>0)Info("Untracked   "+Time(run.UntrackedTicks));
  if(run.FixedRun)Info("Master   "+run.Start.ToString("dd MMM HH:mm:ss")+" → "+run.MasterEndUtc.ToLocalTime().ToString("dd MMM HH:mm:ss")+"     ·     Untracked  "+Time(run.UntrackedTicks)+(run.MealUsed>0?"     ·     Meal #"+run.MealUsed:""));
  list.Children.Add(UI.Label(Totals(group)));
  var row=UI.Label(Count(group.Sum(s=>s.Wanders),"mind wander")+"      "+Count(group.Sum(s=>s.Breaks),"timed distraction"),13,true);

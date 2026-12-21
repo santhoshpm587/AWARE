@@ -3,7 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using System.Threading;
-[assembly:System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
 [assembly:System.Reflection.AssemblyProduct("Aware")]
 public class Aware:Application {
  public static bool Exiting;
@@ -68,7 +68,7 @@ public class Aware:Application {
  if(tracker.Recovered)Recover(journal);
  if(tracker.Master.Recovered)tracker.Master.Finish();
  if(Exiting)return;
- shell=new Shell(focus,deadline,new Action[]{focus.Wander,focus.Toggle,focus.StartEnd,tracker.Undo,journal.Open,()=>Toggle(focus),()=>Notify(tracker.MealShortcut()),()=>Toggle(deadline),Quit});
+ shell=new Shell(focus,deadline,new Action[]{focus.Wander,focus.Toggle,focus.StartEnd,tracker.Undo,journal.Open,()=>Toggle(focus),()=>Notify(tracker.MealShortcut()),()=>Toggle(deadline),Quit},tracker);
  tracker.Reached+=delegate{shell.Notify("Target reached. Focus continues in overtime.");Tone.Bell.Play();};
  tracker.Alert+=Notify;
  SessionEnding+=delegate{Persist();Exiting=true;};
